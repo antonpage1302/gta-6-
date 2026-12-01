@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Псевдо GTA 6 — ПК и Телефон</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; margin: 0; padding: 0; }
+  body { background: #000; color: #fff; font-family: Arial, sans-serif; overflow: hidden; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+  
+  /* Верхняя панель */
+  #top-bar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+    background: rgba(0, 0, 0, 0.8); padding: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
+  }
+  #top-bar input[type="text"] {
+    flex: 1; min-width: 140px; padding: 6px 10px; border-radius: 6px; border: 1px solid #555; background: #1a1a1a; color: #fff;
+  }
+  #top-bar button, .file-label {
+    padding: 6px 12px; border-radius: 6px; border: none; background: #e91e63; color: #fff; font-weight: bold; cursor: pointer; font-size: 13px;
+  }
+  .file-label { background: #2196f3; }
+  input[type="file"] { display: none; }
+
+  /* Контейнер видео (для псевдо-прыжка) */
+  #viewport {
+    position: relative; width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  #video-wrapper {
+    width: 100%; height: 100%; transition: transform 0.18s cubic-bezier(0.25, 0.8, 0.25, 1);
+    display: flex; align-items: center; justify-content: center;
+  }
+  #video-wrapper.jumping {
+    transform: translateY(35px) scale(1.08);
+  }
+  #yt-player, #local-video {
+    width: 100%; height: 100%; object-fit: cover; pointer-events: none;
+  }
+  #local-video { display: none; }
+
+  /* Игровой статус и подсказка по ПК */
+  #hud {
+    position: fixed; top: 55px; right: 15px; z-index: 15; text-align: right; pointer-events: none;
+    text-shadow: 1px 1px 4px #000;
+  }
+  #status { font-size: 15px; color: #4caf50; font-weight: bold; }
+  #pc-hint { font-size: 12px; color: #ccc; margin-top: 4px; }
+
+  /* Экранные кнопки (работают и мышкой, и пальцем, и подсвечиваются с клавиатуры) */
+  #controls {
+    position: fixed; bottom: 20px; left: 20px; right: 20px; z-index: 20;
+    display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none;
+  }
+  .btn-group { display: flex; gap: 12px; pointer-events: auto; }
+  .ctrl-btn {
+    width: 76px; height: 76px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.5);
+    background: rgba(20, 20, 20, 0.65); color: #fff; font-weight: bold; font-size: 13px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    touch-action: none; -webkit-tap-highlight-color: transparent; transition: background 0.1s, transform 0.1s; cursor: pointer;
+  }
+  .ctrl-btn.active { background: rgba(233, 30, 99, 0.85); transform: scale(0.93); border-color: #fff; }
+  .ctrl-btn small { font-size: 10px; opacity: 0.8; margin-top: 2px; }
+</style>
+</head>
+<body>
+
+<div id="top-bar">
+  <input type="text" id="yt-input" placeholder="Ссылка или ID видео YouTube">
+  <button onclick="loadYouTube()">YouTube</button>
+  <label class="file-label">
+    Свой файл (MP4)
+    <input type="file" id="file-input" accept="video/*">
+  </label>
+</div>
+
+<div id="hud">
+  <div id="status">Режим: Ожидание</div>
+  <div id="pc-hint">ПК: [W / ↑] Вперёд | [S / ↓] Назад | [Shift] Медленно | [A / Пробел] Прыжок</div>
+</div>
+
+<div id="viewport">
+  <div id="video-wrapper">
+    <div id="yt-player"></div>
+    <video id="local-video" playsinline muted loop></video>
+  </div>
+</div>
+
+<div id="controls">
+  <div class="btn-group">
+    <div class="ctrl-btn" id="btn-shift">SHIFT<small>Медленно</small></div>
+    <div class="ctrl-btn" id="btn-jump">A / SPACE<small>Прыжок</small></div>
+  </div>
+  <div class="btn-group">
+    <div class="ctrl-btn" id="btn-back">НАЗАД (S)<small>Реверс</small></div>
+    <div class="ctrl-btn" id="btn-fwd">ВПЕРЁД (W)<small>Газ</small></div>
+  </div>
+</div>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+  let ytPlayer = null;
+  let ytReady = false;
+  let pendingVideoId = 'QdBZY2fkU-0';
+  let mode = 'youtube';
+
+  const localVideo = document.getElementById('local-video');
+  const ytContainer = document.getElementById('yt-player');
+  const wrapper = document.getElementById('video-wrapper');
+  const statusEl = document.getElementById('status');
+
+  const btnFwd = document.getElementById('btn-fwd');
+  const btnBack = document.getElementById('btn-back');
+  const btnShift = document.getElementById('btn-shift');
+  const btnJump = document.getElementById('btn-jump');
+
+  const state = { fwd: false, back: false, shift: false, jumping: false };
+
+  // Called automatically by the YouTube IFrame API when it has loaded.
+  window.onYouTubeIframeAPIReady = function () {
+    ytPlayer = new YT.Player('yt-player', {
+      videoId: pendingVideoId,
+      playerVars: {
+        controls: 0,
+        disablekb: 1,
+        modestbranding: 1,
+        rel: 0,
+        playsinline: 1,
+        mute: 1,
+        // YouTube requires a real HTTP(S) origin. A file:// page has no valid origin.
+        ...(location.protocol === 'http:' || location.protocol === 'https:'
+          ? { origin: location.origin }
+          : {})
+      },
+      events: {
+        onReady: function () {
+          ytReady = true;
+          ytPlayer.pauseVideo();
+          statusEl.textContent = 'Режим: YouTube готов';
+        },
+        onError: function (event) {
+          if (event.data === 153) {
+            statusEl.textContent = 'Ошибка 153: откройте игру через HTTPS или localhost, не как файл';
+          } else {
+            statusEl.textContent = 'Ошибка YouTube (' + event.data + '): видео недоступно для встраивания';
+          }
+        }
+      }
+    });
+  };
+
+  function extractVideoID(value) {
+    const input = value.trim();
+    if (/^[\w-]{11}$/.test(input)) return input;
+
+    try {
+      const url = new URL(input);
+      let id = '';
+
+      if (url.hostname === 'youtu.be' || url.hostname.endsWith('.youtu.be')) {
+        id = url.pathname.split('/').filter(Boolean)[0] || '';
+      } else if (url.searchParams.has('v')) {
+        id = url.searchParams.get('v') || '';
+      } else {
+        const parts = url.pathname.split('/').filter(Boolean);
+        const marker = parts.findIndex(part =>
+          ['embed', 'shorts', 'live', 'v'].includes(part)
+        );
+        if (marker !== -1) id = parts[marker + 1] || '';
+      }
+
+      return /^[\w-]{11}$/.test(id) ? id : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function loadYouTube() {
+    const input = document.getElementById('yt-input');
+    const id = extractVideoID(input.value);
+
+    if (!id) {
+      statusEl.textContent = 'Введите корректную ссылку или ID YouTube';
+      return;
+    }
+
+    pendingVideoId = id;
+    mode = 'youtube';
+    localVideo.pause();
+    localVideo.removeAttribute('src');
+    localVideo.load();
+    localVideo.style.display = 'none';
+    ytContainer.style.display = 'block';
+
+    if (ytReady && ytPlayer) {
+      ytPlayer.loadVideoById(id);
+      ytPlayer.pauseVideo();
+      statusEl.textContent = 'Режим: YouTube';
+    } else {
+      statusEl.textContent = 'Загрузка YouTube...';
+    }
+  }
+
+  document.getElementById('file-input').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+
+    mode = 'local';
+    if (ytReady && ytPlayer) ytPlayer.pauseVideo();
+
+    ytContainer.style.display = 'none';
+    localVideo.style.display = 'block';
+    localVideo.src = URL.createObjectURL(file);
+    localVideo.load();
+    localVideo.pause();
+    statusEl.textContent = 'Режим: Локальное видео';
+  });
+
+  function triggerJump() {
+    if (state.jumping) return;
+    state.jumping = true;
+    btnJump.classList.add('active');
+    wrapper.classList.add('jumping');
+
+    setTimeout(() => {
+      wrapper.classList.remove('jumping');
+      btnJump.classList.remove('active');
+      state.jumping = false;
+    }, 380);
+  }
+
+  // Pointer Events work with touch, mouse and stylus without duplicate events.
+  function bindHoldButton(element, key) {
+    const press = (event) => {
+      event.preventDefault();
+      state[key] = true;
+      element.classList.add('active');
+      try { element.setPointerCapture(event.pointerId); } catch (_) {}
+    };
+
+    const release = (event) => {
+      if (event) event.preventDefault();
+      state[key] = false;
+      element.classList.remove('active');
+    };
+
+    element.addEventListener('pointerdown', press);
+    element.addEventListener('pointerup', release);
+    element.addEventListener('pointercancel', release);
+    element.addEventListener('lostpointercapture', release);
+    element.addEventListener('contextmenu', event => event.preventDefault());
+  }
+
+  bindHoldButton(btnFwd, 'fwd');
+  bindHoldButton(btnBack, 'back');
+  bindHoldButton(btnShift, 'shift');
+
+  btnJump.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    triggerJump();
+  });
+
+  function isTyping() {
+    const element = document.activeElement;
+    return element && (
+      element.tagName === 'INPUT' ||
+      element.tagName === 'TEXTAREA' ||
+      element.isContentEditable
+    );
+  }
+
+  const keyMap = {
+    KeyW: ['fwd', btnFwd],
+    ArrowUp: ['fwd', btnFwd],
+    KeyS: ['back', btnBack],
+    ArrowDown: ['back', btnBack],
+    ShiftLeft: ['shift', btnShift],
+    ShiftRight: ['shift', btnShift]
+  };
+
+  window.addEventListener('keydown', (event) => {
+    if (isTyping()) return;
+
+    if (keyMap[event.code]) {
+      event.preventDefault();
+      const [key, button] = keyMap[event.code];
+      state[key] = true;
+      button.classList.add('active');
+    }
+
+    if ((event.code === 'KeyA' || event.code === 'Space') && !event.repeat) {
+      event.preventDefault();
+      triggerJump();
+    }
+  });
+
+  window.addEventListener('keyup', (event) => {
+    if (keyMap[event.code]) {
+      const [key, button] = keyMap[event.code];
+      state[key] = false;
+      button.classList.remove('active');
+    }
+  });
+
+  // Prevent stuck controls if the browser loses focus.
+  window.addEventListener('blur', () => {
+    for (const key of ['fwd', 'back', 'shift']) state[key] = false;
+    [btnFwd, btnBack, btnShift].forEach(button => button.classList.remove('active'));
+  });
+
+  let lastReverseTime = 0;
+
+  function gameLoop() {
+    const speed = state.shift ? 0.3 : 1.0;
+    const movingForward = state.fwd && !state.back;
+    const movingBackward = state.back && !state.fwd;
+
+    if (movingForward) {
+      statusEl.textContent = state.shift
+        ? 'Вперёд (Медленно 0.3x)'
+        : 'Вперёд (Обычно 1.0x)';
+
+      if (mode === 'youtube' && ytReady && ytPlayer) {
+        const rate = state.shift ? 0.25 : 1;
+        if (ytPlayer.getPlaybackRate() !== rate) ytPlayer.setPlaybackRate(rate);
+        if (ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) ytPlayer.playVideo();
+      } else if (mode === 'local') {
+        localVideo.playbackRate = speed;
+        if (localVideo.paused) {
+          const promise = localVideo.play();
+          if (promise && promise.catch) promise.catch(() => {
+            statusEl.textContent = 'Нажмите кнопку управления ещё раз для запуска видео';
+          });
+        }
+      }
+    } else if (movingBackward) {
+      statusEl.textContent = state.shift ? 'Назад (Медленно)' : 'Назад (Обычно)';
+
+      const now = performance.now();
+      if (now - lastReverseTime >= 100) {
+        lastReverseTime = now;
+        const step = state.shift ? 0.04 : 0.12;
+
+        if (mode === 'youtube' && ytReady && ytPlayer) {
+          const current = ytPlayer.getCurrentTime();
+          ytPlayer.pauseVideo();
+          ytPlayer.seekTo(Math.max(0, current - step), true);
+        } else if (mode === 'local' && Number.isFinite(localVideo.duration)) {
+          localVideo.pause();
+          localVideo.currentTime = Math.max(0, localVideo.currentTime - step);
+        }
+      }
+    } else {
+      statusEl.textContent = 'Стоп (Пауза)';
+      if (mode === 'youtube' && ytReady && ytPlayer) {
+        if (ytPlayer.getPlayerState() === YT.PlayerState.PLAYING) ytPlayer.pauseVideo();
+      }
+      if (mode === 'local' && !localVideo.paused) localVideo.pause();
+    }
+  }
+
+  if (location.protocol === 'file:') {
+    statusEl.textContent = 'YouTube: нужен запуск через HTTPS или localhost';
+  }
+
+  setInterval(gameLoop, 100);
+</script>
+</body>
+</html>
